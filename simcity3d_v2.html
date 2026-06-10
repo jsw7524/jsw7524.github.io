@@ -1,0 +1,1482 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MiniCity 3D v2 — 自動小鎮模擬</title>
+<style>
+  :root{
+    --panel-bg: rgba(12,16,28,.78);
+    --panel-border: rgba(255,255,255,.12);
+    --accent: #ffd166;
+    --text: #eef2f7;
+    --muted: #9aa7b8;
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{ width:100%; height:100%; overflow:hidden; background:#000;
+    font-family:"Segoe UI","Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif; }
+  #c{ display:block; width:100%; height:100%; }
+  body.plant #c{ cursor:crosshair; }
+
+  .hud{ position:fixed; color:var(--text); user-select:none; z-index:10; }
+  .card{
+    background:var(--panel-bg); border:1px solid var(--panel-border);
+    border-radius:12px; padding:10px 14px; backdrop-filter:blur(8px);
+    box-shadow:0 4px 18px rgba(0,0,0,.35);
+  }
+
+  #topbar{ top:14px; left:14px; display:flex; gap:10px; align-items:stretch; flex-wrap:wrap; }
+  #clockCard{ min-width:128px; text-align:center; }
+  #clock{ font-size:26px; font-weight:700; letter-spacing:1px; font-variant-numeric:tabular-nums; }
+  #dayline{ font-size:12px; color:var(--muted); margin-top:2px; }
+  .stat{ display:flex; flex-direction:column; justify-content:center; min-width:78px; }
+  .stat .v{ font-size:18px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .stat .k{ font-size:11px; color:var(--muted); }
+
+  #controls{ bottom:14px; left:50%; transform:translateX(-50%);
+    display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center;
+    max-width:96vw; }
+  .btn{
+    background:var(--panel-bg); border:1px solid var(--panel-border); color:var(--text);
+    border-radius:10px; padding:8px 13px; font-size:14px; cursor:pointer;
+    transition:background .15s, transform .05s; backdrop-filter:blur(8px); white-space:nowrap;
+  }
+  .btn:hover{ background:rgba(40,50,75,.85); }
+  .btn:active{ transform:scale(.96); }
+  .btn.active{ border-color:var(--accent); color:var(--accent); }
+
+  #ticker{
+    bottom:64px; left:50%; transform:translateX(-50%);
+    background:var(--panel-bg); border:1px solid var(--panel-border);
+    border-radius:999px; padding:6px 18px; font-size:13px;
+    opacity:0; transition:opacity .5s; max-width:84vw; white-space:nowrap;
+    overflow:hidden; text-overflow:ellipsis; backdrop-filter:blur(8px);
+  }
+  #hint{
+    top:14px; right:14px; font-size:12px; color:var(--muted); text-align:right;
+    background:var(--panel-bg); border:1px solid var(--panel-border);
+    border-radius:10px; padding:8px 12px; backdrop-filter:blur(8px);
+  }
+
+  /* 點擊目標資訊卡 */
+  #infoCard{
+    bottom:14px; left:14px; min-width:200px; max-width:300px; display:none;
+  }
+  #infoCard h3{ font-size:16px; margin-bottom:4px; }
+  #infoCard p{ font-size:12.5px; color:var(--muted); line-height:1.5; }
+  #infoCard .row{ display:flex; justify-content:space-between; align-items:center;
+    margin-top:8px; gap:8px; }
+  #followTag{ font-size:11px; color:var(--accent); }
+
+  /* 圖鑑面板 */
+  #collectPanel{
+    top:80px; right:14px; width:210px; display:none;
+  }
+  #collectPanel h3{ font-size:14px; margin-bottom:8px; }
+  #collectPanel ul{ list-style:none; }
+  #collectPanel li{ font-size:13px; padding:4px 2px; border-bottom:1px dashed rgba(255,255,255,.08);
+    display:flex; justify-content:space-between; }
+  #collectPanel li.got{ color:var(--accent); }
+  #collectPanel li.miss{ color:var(--muted); }
+  #collectPanel .tip{ font-size:11px; color:var(--muted); margin-top:8px; line-height:1.5; }
+
+  #title{ position:fixed; bottom:14px; right:14px; font-size:11px; color:var(--muted); z-index:10; }
+  @media (max-width:680px){
+    #hint{ display:none; }
+    #clock{ font-size:20px; }
+    .stat .v{ font-size:15px; }
+    .btn{ padding:7px 10px; font-size:13px; }
+    #collectPanel{ top:auto; bottom:110px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud" id="topbar">
+  <div class="card" id="clockCard">
+    <div id="clock">07:00</div>
+    <div id="dayline"><span id="phaseIcon">☀️</span> 第 <span id="dayNum">1</span> 天</div>
+  </div>
+  <div class="card stat"><div class="v" id="popV">0</div><div class="k">👥 市民</div></div>
+  <div class="card stat"><div class="v" id="carV">0</div><div class="k">🚗 車輛</div></div>
+  <div class="card stat"><div class="v" id="airV">0</div><div class="k">✈️ 空中</div></div>
+</div>
+
+<div class="hud" id="hint">🖱️ 點擊任何車輛 / 行人 / 飛行物 → 追蹤鏡頭<br>拖曳旋轉 ・ 滾輪縮放 ・ Esc 取消追蹤</div>
+<div class="hud" id="ticker"></div>
+
+<div class="hud card" id="infoCard">
+  <h3 id="infoName">—</h3>
+  <p id="infoDesc">—</p>
+  <div class="row">
+    <span id="followTag">📍 追蹤中</span>
+    <button class="btn" id="btnUnfollow" style="padding:4px 10px;font-size:12px;">✕ 取消</button>
+  </div>
+</div>
+
+<div class="hud card" id="collectPanel">
+  <h3>📖 飛行圖鑑 <span id="collectCount">0/10</span></h3>
+  <ul id="collectList"></ul>
+  <div class="tip">點擊天上的飛行物即可解鎖。流星與煙火只要親眼目睹就算!集滿 10 種有驚喜 🎁</div>
+</div>
+
+<div class="hud" id="controls">
+  <button class="btn" id="btnPause">⏸ 暫停</button>
+  <button class="btn active" data-speed="1">1×</button>
+  <button class="btn" data-speed="3">3×</button>
+  <button class="btn" data-speed="8">8×</button>
+  <button class="btn" id="btnCam">🎥 巡航:開</button>
+  <button class="btn" id="btnPlant">🌳 種樹</button>
+  <button class="btn" id="btnFire">🎆 煙火</button>
+  <button class="btn" id="btnRocket">🚀 發射</button>
+  <button class="btn" id="btnUfo">🛸 召喚</button>
+  <button class="btn" id="btnBook">📖 圖鑑 <span id="bookBadge">0/10</span></button>
+</div>
+<div id="title">MiniCity 3D v2 · 自動小鎮模擬</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+'use strict';
+/* =========================================================
+   MiniCity 3D v2 — 自動小鎮 + 空中交通 + 互動玩法
+   新增:飛機/直升機/飛碟/飛艇/火箭/鳥群/熱氣球/無人機/流星/煙火
+   玩法:點擊追蹤鏡頭、飛行圖鑑收集、種樹、召喚事件
+   ========================================================= */
+
+// ---------- 基本參數 ----------
+const CELL = 72, ROAD_W = 12, BLOCKS = 5;
+const HALF = (BLOCKS * CELL) / 2;            // 180
+const GROUND_SIZE = 420;
+const DAY_SECONDS = 150;
+
+const roadLines = [];
+for (let i = 0; i <= BLOCKS; i++) roadLines.push(i * CELL - HALF);
+const blockCenters = [];
+for (let i = 0; i < BLOCKS; i++) blockCenters.push(i * CELL - HALF + CELL / 2);
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const randi = (a, b) => Math.floor(rand(a, b + 1));
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+
+// ---------- 渲染器 / 場景 ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x87ceeb, 250, 750);
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 1, 3000);
+
+// 可點擊物件清單(raycast 用)
+const clickables = [];
+
+// ---------- 光源 ----------
+const hemi = new THREE.HemisphereLight(0xbfd8ff, 0x3a4a3a, 0.7);
+scene.add(hemi);
+const sun = new THREE.DirectionalLight(0xffffff, 1.0);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+const SC = 260;
+sun.shadow.camera.left = -SC; sun.shadow.camera.right = SC;
+sun.shadow.camera.top = SC;  sun.shadow.camera.bottom = -SC;
+sun.shadow.camera.near = 50; sun.shadow.camera.far = 900;
+sun.shadow.bias = -0.0005;
+scene.add(sun); scene.add(sun.target);
+const moonLight = new THREE.DirectionalLight(0x8aa6ff, 0.0);
+scene.add(moonLight);
+
+const sunBall = new THREE.Mesh(new THREE.SphereGeometry(14, 16, 16),
+  new THREE.MeshBasicMaterial({ color: 0xffe08a, fog: false }));
+scene.add(sunBall);
+const moonBall = new THREE.Mesh(new THREE.SphereGeometry(9, 16, 16),
+  new THREE.MeshBasicMaterial({ color: 0xdfe8ff, fog: false }));
+scene.add(moonBall);
+
+let starMat;
+(function makeStars() {
+  const N = 700, pos = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const th = Math.random() * Math.PI * 2;
+    const ph = Math.acos(rand(0.05, 1));
+    const r = 1100;
+    pos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+    pos[i * 3 + 1] = r * Math.cos(ph);
+    pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false,
+    transparent: true, opacity: 0, fog: false });
+  scene.add(new THREE.Points(g, starMat));
+})();
+
+// ---------- 地面貼圖 ----------
+function buildGroundTexture() {
+  const PX = 2048, scale = PX / GROUND_SIZE;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = PX;
+  const ctx = cv.getContext('2d');
+  const W2C = v => (v + GROUND_SIZE / 2) * scale;
+  ctx.fillStyle = '#4a8a44'; ctx.fillRect(0, 0, PX, PX);
+  for (let i = 0; i < 5000; i++) {
+    ctx.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.05)';
+    ctx.fillRect(Math.random() * PX, Math.random() * PX, 3, 3);
+  }
+  ctx.fillStyle = '#b9b9b3';
+  const sideW = (ROAD_W + 8) * scale;
+  roadLines.forEach(L => {
+    ctx.fillRect(W2C(L) - sideW / 2, W2C(-HALF) - sideW / 2, sideW, (2 * HALF + ROAD_W + 8) * scale);
+    ctx.fillRect(W2C(-HALF) - sideW / 2, W2C(L) - sideW / 2, (2 * HALF + ROAD_W + 8) * scale, sideW);
+  });
+  ctx.fillStyle = '#34373c';
+  const rw = ROAD_W * scale;
+  roadLines.forEach(L => {
+    ctx.fillRect(W2C(L) - rw / 2, W2C(-HALF) - rw / 2, rw, (2 * HALF + ROAD_W) * scale);
+    ctx.fillRect(W2C(-HALF) - rw / 2, W2C(L) - rw / 2, (2 * HALF + ROAD_W) * scale, rw);
+  });
+  ctx.strokeStyle = '#e8c83c'; ctx.lineWidth = 0.7 * scale;
+  ctx.setLineDash([3.5 * scale, 4.5 * scale]);
+  roadLines.forEach(L => {
+    ctx.beginPath(); ctx.moveTo(W2C(L), W2C(-HALF)); ctx.lineTo(W2C(L), W2C(HALF)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(W2C(-HALF), W2C(L)); ctx.lineTo(W2C(HALF), W2C(L)); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(235,235,235,.9)';
+  const stripe = 1.0 * scale, gap = 1.0 * scale;
+  roadLines.forEach(Lx => roadLines.forEach(Lz => {
+    for (let k = -2.5; k <= 2.5; k++) {
+      ctx.fillRect(W2C(Lx) + k * (stripe + gap) - stripe / 2, W2C(Lz) - (ROAD_W / 2 + 3.4) * scale, stripe, 2.4 * scale);
+      ctx.fillRect(W2C(Lx) + k * (stripe + gap) - stripe / 2, W2C(Lz) + (ROAD_W / 2 + 1.0) * scale, stripe, 2.4 * scale);
+      ctx.fillRect(W2C(Lx) - (ROAD_W / 2 + 3.4) * scale, W2C(Lz) + k * (stripe + gap) - stripe / 2, 2.4 * scale, stripe);
+      ctx.fillRect(W2C(Lx) + (ROAD_W / 2 + 1.0) * scale, W2C(Lz) + k * (stripe + gap) - stripe / 2, 2.4 * scale, stripe);
+    }
+  }));
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
+}
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_SIZE, GROUND_SIZE),
+  new THREE.MeshLambertMaterial({ map: buildGroundTexture() }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+const outer = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400),
+  new THREE.MeshLambertMaterial({ color: 0x3f7a3a }));
+outer.rotation.x = -Math.PI / 2; outer.position.y = -0.2;
+scene.add(outer);
+
+// ---------- 建築 ----------
+const nightMaterials = [];
+function windowTexture(litRatio) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 128, 128);
+  const cols = 6, rows = 8, w = 128 / cols, h = 128 / rows;
+  for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+    if (Math.random() < litRatio) {
+      ctx.fillStyle = Math.random() < .8 ? '#ffd984' : '#bfe3ff';
+      ctx.fillRect(i * w + w * .22, j * h + h * .2, w * .56, h * .5);
+    }
+  }
+  const t = new THREE.CanvasTexture(cv);
+  t.magFilter = THREE.NearestFilter;
+  return t;
+}
+const buildingPalette = [0x9aa3ad, 0xb6856b, 0x7e8ca0, 0xc2b8a3, 0x8f9b87, 0xa48f9e, 0x6f7f8f, 0xcabfa6];
+const buildingSideMats = buildingPalette.map(c => {
+  const m = new THREE.MeshLambertMaterial({ color: c, emissive: 0xffcf7a,
+    emissiveMap: windowTexture(0.75), emissiveIntensity: 0 });
+  nightMaterials.push(m);
+  return m;
+});
+const roofMat = new THREE.MeshLambertMaterial({ color: 0x4d5258 });
+
+const bizTall = ['雲端科技大樓', '中央金融中心', '星河飯店', '市政辦公大樓', '聯合醫療大樓', '環球貿易中心'];
+const bizShort = ['街角咖啡', '小鎮便利商店', '阿姨麵店', '社區圖書館', '老王五金行', '幸福麵包坊', '日光診所', '巷口書店'];
+const buildingInfos = [];   // 給無人機當航點 + 點擊資訊
+let buildingCount = 0;
+const treeSpots = [];
+const parkBlocks = new Set();
+{
+  const all = [];
+  for (let i = 0; i < BLOCKS; i++) for (let j = 0; j < BLOCKS; j++)
+    if (!(i === 2 && j === 2)) all.push(i + ',' + j);
+  while (parkBlocks.size < 4) parkBlocks.add(pick(all));
+}
+for (let bi = 0; bi < BLOCKS; bi++) for (let bj = 0; bj < BLOCKS; bj++) {
+  const cx = blockCenters[bi], cz = blockCenters[bj];
+  if (parkBlocks.has(bi + ',' + bj)) {
+    for (let k = 0; k < 9; k++) treeSpots.push([cx + rand(-22, 22), cz + rand(-22, 22)]);
+    const pond = new THREE.Mesh(new THREE.CylinderGeometry(8, 8, 0.6, 20),
+      new THREE.MeshLambertMaterial({ color: 0x3f7fbf }));
+    pond.position.set(cx, 0.3, cz);
+    scene.add(pond);
+    continue;
+  }
+  const distC = Math.hypot(cx, cz);
+  for (let li = 0; li < 2; li++) for (let lj = 0; lj < 2; lj++) {
+    if (Math.random() < 0.12) { treeSpots.push([cx + (li - .5) * 26, cz + (lj - .5) * 26]); continue; }
+    const w = rand(15, 22), d = rand(15, 22);
+    const h = rand(10, 22) * (1 + 2.6 * Math.exp(-distC / 110)) * rand(0.8, 1.25);
+    const sideMat = pick(buildingSideMats);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+      [sideMat, sideMat, roofMat, roofMat, sideMat, sideMat]);
+    b.position.set(cx + (li - .5) * 27 + rand(-2, 2), h / 2, cz + (lj - .5) * 27 + rand(-2, 2));
+    b.castShadow = b.receiveShadow = true;
+    const name = h > 40 ? pick(bizTall) : pick(bizShort);
+    b.userData.entity = {
+      kind: 'building', emoji: '🏢', name,
+      desc: `樓高約 ${Math.max(1, Math.round(h / 3))} 層,住著 ${randi(3, 60)} 位市民。${h > 55 ? '是小鎮的地標之一!' : ''}`,
+      followDist: clamp(h * 1.6, 40, 130)
+    };
+    clickables.push(b);
+    scene.add(b);
+    buildingCount++;
+    buildingInfos.push({ x: b.position.x, z: b.position.z, h });
+    if (h > 55) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(w * .35, 3, d * .35), roofMat);
+      box.position.set(b.position.x, h + 1.5, b.position.z);
+      scene.add(box);
+      const beaconMat = new THREE.MeshLambertMaterial({ color: 0x330000, emissive: 0xff2222, emissiveIntensity: 0 });
+      nightMaterials.push(beaconMat);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 8), beaconMat);
+      beacon.position.set(b.position.x, h + 4, b.position.z);
+      scene.add(beacon);
+    }
+  }
+  if (Math.random() < .6) treeSpots.push([cx + pick([-1, 1]) * 27, cz + pick([-1, 1]) * 27]);
+}
+
+// ---------- 樹 ----------
+const trunkM = new THREE.MeshLambertMaterial({ color: 0x6b4a2f });
+const leafM = new THREE.MeshLambertMaterial({ color: 0x2f6b33 });
+{
+  const trunkG = new THREE.CylinderGeometry(0.5, 0.7, 3.2, 6);
+  const leafG = new THREE.ConeGeometry(2.6, 6.5, 7);
+  const n = treeSpots.length;
+  const trunks = new THREE.InstancedMesh(trunkG, trunkM, n);
+  const leaves = new THREE.InstancedMesh(leafG, leafM, n);
+  trunks.castShadow = leaves.castShadow = true;
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  treeSpots.forEach(([x, z], i) => {
+    const sc = rand(0.8, 1.4);
+    q.setFromEuler(new THREE.Euler(0, rand(0, 6.28), 0));
+    s.set(sc, sc, sc);
+    p.set(x, 1.6 * sc, z); m4.compose(p, q, s); trunks.setMatrixAt(i, m4);
+    p.set(x, (3.2 + 2.6) * sc, z); m4.compose(p, q, s); leaves.setMatrixAt(i, m4);
+  });
+  scene.add(trunks, leaves);
+}
+// 玩家種的樹(個別 mesh,共用幾何)
+const userTreeTrunkG = new THREE.CylinderGeometry(0.5, 0.7, 3.2, 6);
+const userTreeLeafG = new THREE.ConeGeometry(2.6, 6.5, 7);
+let userTreeCount = 0;
+function plantTree(x, z) {
+  const g = new THREE.Group();
+  const sc = rand(0.9, 1.3);
+  const t = new THREE.Mesh(userTreeTrunkG, trunkM);
+  t.position.y = 1.6 * sc; t.castShadow = true;
+  const l = new THREE.Mesh(userTreeLeafG, leafM);
+  l.position.y = (3.2 + 2.6) * sc; l.castShadow = true;
+  g.add(t, l);
+  g.scale.setScalar(0.01);
+  g.position.set(x, 0, z);
+  g.userData.grow = sc;          // 長大動畫
+  scene.add(g);
+  userTrees.push(g);
+  userTreeCount++;
+}
+const userTrees = [];
+
+// ---------- 路燈 ----------
+const lampBulbMat = new THREE.MeshLambertMaterial({ color: 0x222222, emissive: 0xffd27a, emissiveIntensity: 0 });
+nightMaterials.push(lampBulbMat);
+{
+  const poleG = new THREE.CylinderGeometry(0.28, 0.34, 9, 6);
+  const bulbG = new THREE.SphereGeometry(0.85, 8, 8);
+  const poleM = new THREE.MeshLambertMaterial({ color: 0x3a3f45 });
+  const ints = [];
+  roadLines.forEach(x => roadLines.forEach(z => ints.push([x + 8.5, z + 8.5])));
+  const poles = new THREE.InstancedMesh(poleG, poleM, ints.length);
+  const bulbs = new THREE.InstancedMesh(bulbG, lampBulbMat, ints.length);
+  const m4 = new THREE.Matrix4();
+  ints.forEach(([x, z], i) => {
+    m4.makeTranslation(x, 4.5, z); poles.setMatrixAt(i, m4);
+    m4.makeTranslation(x, 9.2, z); bulbs.setMatrixAt(i, m4);
+  });
+  scene.add(poles, bulbs);
+}
+
+// ---------- 紅綠燈 ----------
+const sigRedMat = new THREE.MeshLambertMaterial({ color: 0x550000, emissive: 0xff3030, emissiveIntensity: 1 });
+const sigGreenMat = new THREE.MeshLambertMaterial({ color: 0x004400, emissive: 0x30ff60, emissiveIntensity: 1 });
+const signalHeads = [];
+{
+  const headG = new THREE.BoxGeometry(1.1, 2.4, 1.1);
+  const poleG = new THREE.CylinderGeometry(0.18, 0.22, 6.5, 6);
+  const poleM = new THREE.MeshLambertMaterial({ color: 0x2c2f33 });
+  roadLines.slice(1, 5).forEach(x => roadLines.slice(1, 5).forEach(z => {
+    [['x', x - 8.5, z - 8.5], ['z', x + 8.5, z - 8.5]].forEach(([ax, px, pz]) => {
+      const pole = new THREE.Mesh(poleG, poleM);
+      pole.position.set(px, 3.25, pz);
+      const head = new THREE.Mesh(headG, sigGreenMat);
+      head.position.set(px, 7.0, pz);
+      scene.add(pole, head);
+      signalHeads.push({ mesh: head, axis: ax });
+    });
+  }));
+}
+
+// ---------- 雲 ----------
+const clouds = [];
+const cloudMat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+for (let i = 0; i < 7; i++) {
+  const g = new THREE.Group();
+  for (let k = 0, n = randi(3, 5); k < n; k++) {
+    const s = new THREE.Mesh(new THREE.SphereGeometry(rand(6, 11), 8, 8), cloudMat);
+    s.position.set(rand(-12, 12), rand(-2, 2), rand(-6, 6));
+    s.scale.y = 0.55;
+    g.add(s);
+  }
+  g.position.set(rand(-300, 300), rand(115, 165), rand(-300, 300));
+  scene.add(g);
+  clouds.push({ g, vx: rand(1.5, 4) });
+}
+
+// ---------- 車輛 ----------
+const carBodyColors = [0xd14b4b, 0x4b7bd1, 0xe0e0e0, 0x2f2f33, 0xd9a13b, 0x4ba36b, 0x8455b0, 0xc9c9c9];
+const headMat = new THREE.MeshLambertMaterial({ color: 0xfff6cc, emissive: 0xfff2b0, emissiveIntensity: 0.15 });
+const tailMat = new THREE.MeshLambertMaterial({ color: 0x550000, emissive: 0xff2a2a, emissiveIntensity: 0.25 });
+const wheelMat = new THREE.MeshLambertMaterial({ color: 0x16181c });
+const glassMat = new THREE.MeshLambertMaterial({ color: 0x9fc4e0 });
+
+function nextLine(coord, sign) {
+  if (sign > 0) { for (const L of roadLines) if (L > coord + 0.01) return L; }
+  else { for (let i = roadLines.length - 1; i >= 0; i--) if (roadLines[i] < coord - 0.01) return roadLines[i]; }
+  return null;
+}
+function plateNo() {
+  const A = 'ABCDEFGHJKLMNPRSTUVWXYZ';
+  return pick(A) + pick(A) + pick(A) + '-' + randi(1000, 9999);
+}
+function makeCarMesh(isBus) {
+  const g = new THREE.Group();
+  const bodyM = new THREE.MeshLambertMaterial({ color: pick(carBodyColors) });
+  const L = isBus ? 9.5 : 5.2, W = isBus ? 2.6 : 2.3, H = isBus ? 2.8 : 1.3;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(W, H, L),
+    isBus ? new THREE.MeshLambertMaterial({ color: 0xe8b13c }) : bodyM);
+  body.position.y = 0.9 + H / 2 - 0.65;
+  body.castShadow = true;
+  g.add(body);
+  if (!isBus) {
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(W * .82, 1.0, L * .5), glassMat);
+    cab.position.set(0, 1.85, -0.2); g.add(cab);
+  } else {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(W * 1.01, 1.0, L * .85), glassMat);
+    win.position.set(0, 2.3, 0); g.add(win);
+  }
+  const hG = new THREE.BoxGeometry(0.5, 0.3, 0.15);
+  [[-W / 2 + 0.45], [W / 2 - 0.45]].forEach(([x]) => {
+    const hl = new THREE.Mesh(hG, headMat); hl.position.set(x, 1.0, L / 2 + 0.02); g.add(hl);
+    const tl = new THREE.Mesh(hG, tailMat); tl.position.set(x, 1.0, -L / 2 - 0.02); g.add(tl);
+  });
+  const wG = new THREE.CylinderGeometry(0.55, 0.55, 0.4, 10);
+  [[-W / 2, L * .3], [W / 2, L * .3], [-W / 2, -L * .3], [W / 2, -L * .3]].forEach(([x, z]) => {
+    const w = new THREE.Mesh(wG, wheelMat);
+    w.rotation.z = Math.PI / 2; w.position.set(x, 0.55, z); g.add(w);
+  });
+  return g;
+}
+const cars = [];
+const N_CARS = 26;
+for (let i = 0; i < N_CARS; i++) {
+  const isBus = i % 9 === 0;
+  const mesh = makeCarMesh(isBus);
+  mesh.userData.entity = {
+    kind: 'car', emoji: isBus ? '🚌' : '🚗',
+    name: isBus ? `市區公車 ${randi(101, 299)} 路` : `市民座車 ${plateNo()}`,
+    desc: isBus ? '沿著固定路線載運通勤族,紅燈一定停。' : pick(['趕著去上班。', '正要去接小孩放學。', '剛買完菜準備回家。', '只是出來兜兜風。']),
+    followDist: 30
+  };
+  clickables.push(mesh);
+  const car = { mesh, axis: pick(['x', 'z']), sign: pick([1, -1]), perp: pick(roadLines),
+    s: rand(-HALF + 5, HALF - 5), speed: isBus ? rand(9, 11) : rand(11, 17),
+    curSpeed: 0, target: null, isBus };
+  car.target = nextLine(car.s, car.sign);
+  if (car.target === null) { car.sign *= -1; car.target = nextLine(car.s, car.sign); }
+  scene.add(mesh);
+  cars.push(car);
+}
+function carWorldPos(c) {
+  if (c.axis === 'x') return { x: c.s, z: c.perp + c.sign * 2.9 };
+  return { x: c.perp - c.sign * 2.9, z: c.s };
+}
+function carYaw(c) {
+  if (c.axis === 'x') return c.sign > 0 ? Math.PI / 2 : -Math.PI / 2;
+  return c.sign > 0 ? 0 : Math.PI;
+}
+function decideAtIntersection(c) {
+  const L = c.target, opts = [];
+  const straight = nextLine(L, c.sign);
+  if (straight !== null) opts.push({ t: 's', w: 0.6 });
+  for (const s2 of [1, -1]) if (nextLine(c.perp, s2) !== null) opts.push({ t: 'turn', s: s2, w: 0.2 });
+  let total = opts.reduce((a, o) => a + o.w, 0), r = Math.random() * total, choice = opts[0];
+  for (const o of opts) { r -= o.w; if (r <= 0) { choice = o; break; } }
+  if (choice.t === 's') c.target = straight;
+  else {
+    const oldPerp = c.perp;
+    c.perp = L;
+    c.axis = c.axis === 'x' ? 'z' : 'x';
+    c.sign = choice.s;
+    c.s = oldPerp;
+    c.target = nextLine(c.s, c.sign);
+  }
+}
+const LIGHT_CYCLE = 9;
+function greenAxis(simTime) { return Math.floor(simTime / LIGHT_CYCLE) % 2 === 0 ? 'x' : 'z'; }
+function updateCars(dt, simTime) {
+  const green = greenAxis(simTime);
+  for (const c of cars) {
+    let desired = c.speed;
+    const dist = (c.target - c.s) * c.sign;
+    const hasSignal = Math.abs(c.target) < HALF - 1 && Math.abs(c.perp) < HALF - 1;
+    if (hasSignal && c.axis !== green && dist < 12 && dist > 1.5) desired = Math.max(0, (dist - 9) * 1.2);
+    if (hasSignal && c.axis !== green && dist <= 9.5 && dist > 8.5) desired = 0;
+    for (const o of cars) {
+      if (o === c || o.axis !== c.axis || o.perp !== c.perp || o.sign !== c.sign) continue;
+      const gap = (o.s - c.s) * c.sign;
+      if (gap > 0 && gap < 9) { desired = Math.min(desired, Math.max(0, o.curSpeed - 1)); break; }
+    }
+    c.curSpeed = lerp(c.curSpeed, desired, clamp(dt * 4, 0, 1));
+    c.s += c.curSpeed * dt * c.sign;
+    if ((c.sign > 0 && c.s >= c.target) || (c.sign < 0 && c.s <= c.target)) {
+      const overshoot = (c.s - c.target) * c.sign;
+      c.s = c.target;
+      decideAtIntersection(c);
+      c.s += clamp(overshoot, 0, 2) * c.sign;
+    }
+    const p = carWorldPos(c);
+    c.mesh.position.set(p.x, 0, p.z);
+    c.mesh.rotation.y = carYaw(c);
+  }
+}
+
+// ---------- 行人 ----------
+const peoplePalette = [0xd14b6a, 0x4b8bd1, 0x52b06a, 0xd9a13b, 0x9468c4, 0x4bbdb0, 0xc4c4c4, 0x6a6f8f];
+const cityNames = ['小明', '阿華', '美玲', '志強', '小芳', '阿宏', '怡君', '建宏', '淑芬', '俊傑', '雅婷', '家豪'];
+const sidewalkOffset = ROAD_W / 2 + 2.4;
+const people = [];
+const N_PEOPLE = 60;
+for (let i = 0; i < N_PEOPLE; i++) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 1.5, 7),
+    new THREE.MeshLambertMaterial({ color: pick(peoplePalette) }));
+  body.position.y = 1.0; body.castShadow = true;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 8),
+    new THREE.MeshLambertMaterial({ color: 0xe8c39e }));
+  head.position.y = 2.1;
+  g.add(body, head);
+  g.userData.entity = {
+    kind: 'person', emoji: '🚶', name: '市民 ' + pick(cityNames),
+    desc: pick(['正在散步消化晚餐。', '邊走邊聽 Podcast。', '在想晚餐要吃什麼。', '出門遛達順便買飲料。', '正趕去公車站。']),
+    followDist: 14
+  };
+  clickables.push(g);
+  scene.add(g);
+  const p = { mesh: g, axis: pick(['x', 'z']), sign: pick([1, -1]),
+    perp: pick(roadLines) + pick([1, -1]) * sidewalkOffset,
+    s: rand(-HALF + 4, HALF - 4), speed: rand(1.6, 3.0), phase: rand(0, 6.28),
+    nightOwl: Math.random() < 0.22, vis: 1, target: null };
+  p.target = nextLine(p.s, p.sign);
+  if (p.target === null) { p.sign *= -1; p.target = nextLine(p.s, p.sign); }
+  people.push(p);
+}
+function updatePeople(dt, isNight, tGame) {
+  for (const p of people) {
+    const wantVis = (isNight && !p.nightOwl) ? 0 : 1;
+    p.vis = lerp(p.vis, wantVis, clamp(dt * 1.5, 0, 1));
+    p.mesh.visible = p.vis > 0.05;
+    p.mesh.scale.setScalar(Math.max(p.vis, 0.001));
+    if (p.vis < 0.05) continue;
+    p.s += p.speed * dt * p.sign;
+    if ((p.sign > 0 && p.s >= p.target) || (p.sign < 0 && p.s <= p.target)) {
+      const L = p.target;
+      const straight = nextLine(L, p.sign);
+      if (Math.random() < 0.5 && straight !== null) p.target = straight;
+      else {
+        const base = p.perp, s2 = pick([1, -1]);
+        if (nextLine(base, s2) !== null) {
+          p.axis = p.axis === 'x' ? 'z' : 'x';
+          p.sign = s2; p.s = base;
+          p.perp = L + pick([1, -1]) * sidewalkOffset;
+          p.target = nextLine(p.s, p.sign);
+        } else if (straight !== null) p.target = straight;
+        else { p.sign *= -1; p.target = nextLine(p.s, p.sign); }
+      }
+      if (p.target === null) { p.sign *= -1; p.target = nextLine(p.s, p.sign); }
+    }
+    const x = p.axis === 'x' ? p.s : p.perp;
+    const z = p.axis === 'x' ? p.perp : p.s;
+    p.mesh.position.set(x, Math.abs(Math.sin(tGame * 9 + p.phase)) * 0.14, z);
+    p.mesh.rotation.y = p.axis === 'x' ? (p.sign > 0 ? Math.PI / 2 : -Math.PI / 2) : (p.sign > 0 ? 0 : Math.PI);
+  }
+}
+
+// =========================================================
+//  ✦✦✦ 空中交通系統 ✦✦✦
+// =========================================================
+const flyers = [];   // {type, mesh, update(dt,ctx)->bool 存活, entity}
+let isNightNow = false;
+
+// --- 共用幾何 / 材質(避免重複建立造成記憶體洩漏) ---
+const FG = {}, FM = {};
+FM.white = new THREE.MeshLambertMaterial({ color: 0xf2f2f2 });
+FM.gray = new THREE.MeshLambertMaterial({ color: 0x9aa0a8 });
+FM.dark = new THREE.MeshLambertMaterial({ color: 0x2e3338 });
+FM.red = new THREE.MeshLambertMaterial({ color: 0xd14b4b });
+FM.navRed = new THREE.MeshLambertMaterial({ color: 0xff3333, emissive: 0xff3333, emissiveIntensity: 1 });
+FM.navGreen = new THREE.MeshLambertMaterial({ color: 0x33ff66, emissive: 0x33ff66, emissiveIntensity: 1 });
+FM.beam = new THREE.MeshBasicMaterial({ color: 0x7dffc0, transparent: true, opacity: 0.22,
+  side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+FM.spot = new THREE.MeshBasicMaterial({ color: 0xfff0b0, transparent: true, opacity: 0.10,
+  side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+FM.flame = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.95,
+  blending: THREE.AdditiveBlending, depthWrite: false });
+FM.ufoLight = new THREE.MeshLambertMaterial({ color: 0xff66ff, emissive: 0xff66ff, emissiveIntensity: 1 });
+FM.dome = new THREE.MeshLambertMaterial({ color: 0x8fe8ff, transparent: true, opacity: 0.5 });
+FM.bird = new THREE.MeshLambertMaterial({ color: 0x2b2f38, side: THREE.DoubleSide });
+FM.silver = new THREE.MeshLambertMaterial({ color: 0xd9dde4 });
+
+FG.fuselage = new THREE.CylinderGeometry(0.9, 0.9, 9, 10); FG.fuselage.rotateX(Math.PI / 2);
+FG.nose = new THREE.ConeGeometry(0.9, 2.2, 10); FG.nose.rotateX(Math.PI / 2);
+FG.wing = new THREE.BoxGeometry(14, 0.25, 2.6);
+FG.tailWing = new THREE.BoxGeometry(5.5, 0.2, 1.6);
+FG.tailFin = new THREE.BoxGeometry(0.22, 2.4, 2.0);
+FG.navLight = new THREE.SphereGeometry(0.32, 6, 6);
+FG.heliBody = new THREE.SphereGeometry(1.7, 12, 10);
+FG.boom = new THREE.CylinderGeometry(0.28, 0.2, 5.5, 6); FG.boom.rotateX(Math.PI / 2);
+FG.rotor = new THREE.BoxGeometry(11, 0.12, 0.55);
+FG.tailRotor = new THREE.BoxGeometry(0.1, 2.2, 0.35);
+FG.skid = new THREE.BoxGeometry(0.18, 0.18, 3.4);
+FG.spotCone = new THREE.ConeGeometry(7, 55, 14, 1, true);
+FG.ufoDisc = new THREE.SphereGeometry(4.2, 18, 12);
+FG.ufoDome = new THREE.SphereGeometry(1.9, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+FG.ufoLamp = new THREE.SphereGeometry(0.42, 6, 6);
+FG.ufoBeam = new THREE.ConeGeometry(8, 46, 16, 1, true);
+FG.envelope = new THREE.SphereGeometry(5, 16, 12);
+FG.gondola = new THREE.BoxGeometry(3.4, 1.6, 6);
+FG.fin = new THREE.BoxGeometry(0.3, 3.2, 3.2);
+FG.banner = new THREE.PlaneGeometry(22, 5.2);
+FG.balloon = new THREE.SphereGeometry(4.2, 14, 12);
+FG.basket = new THREE.BoxGeometry(1.7, 1.3, 1.7);
+FG.rope = new THREE.CylinderGeometry(0.05, 0.05, 4.6, 4);
+FG.rocketBody = new THREE.CylinderGeometry(1.5, 1.5, 13, 12);
+FG.rocketNose = new THREE.ConeGeometry(1.5, 3.4, 12);
+FG.rocketFin = new THREE.BoxGeometry(0.25, 3, 2.6);
+FG.flameCone = new THREE.ConeGeometry(1.3, 5, 10);
+FG.wingL = new THREE.PlaneGeometry(1.7, 0.55);
+FG.birdBody = new THREE.SphereGeometry(0.22, 6, 6);
+FG.droneBody = new THREE.BoxGeometry(0.9, 0.32, 0.9);
+FG.droneArm = new THREE.BoxGeometry(2.4, 0.08, 0.12);
+FG.droneRotor = new THREE.CylinderGeometry(0.55, 0.55, 0.05, 8);
+FG.starStreak = new THREE.BoxGeometry(0.4, 0.4, 9);
+
+// --- 煙霧 / 凝結尾粒子池 ---
+const puffs = [];
+{
+  const puffG = new THREE.SphereGeometry(1, 6, 6);
+  for (let i = 0; i < 90; i++) {
+    const m = new THREE.Mesh(puffG,
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false }));
+    m.visible = false;
+    scene.add(m);
+    puffs.push({ mesh: m, life: 0, max: 1 });
+  }
+}
+function spawnPuff(x, y, z, scale, life, color) {
+  for (const p of puffs) {
+    if (p.life > 0) continue;
+    p.life = p.max = life;
+    p.mesh.visible = true;
+    p.mesh.position.set(x, y, z);
+    p.mesh.scale.setScalar(scale);
+    p.mesh.material.color.setHex(color);
+    return;
+  }
+}
+function updatePuffs(dt) {
+  for (const p of puffs) {
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    if (p.life <= 0) { p.mesh.visible = false; continue; }
+    const k = p.life / p.max;
+    p.mesh.material.opacity = k * 0.45;
+    p.mesh.scale.multiplyScalar(1 + dt * 0.9);
+    p.mesh.position.y += dt * 1.5;
+  }
+}
+
+// --- 煙火 ---
+const fireworkBursts = [];
+const fwColors = [0xff5a5a, 0xffd166, 0x6ee7b7, 0x7ab8ff, 0xff8ae2, 0xfff3a0];
+function fireworkBurst(x, y, z) {
+  const N = 130;
+  const pos = new Float32Array(N * 3), vel = [];
+  for (let i = 0; i < N; i++) {
+    pos[i * 3] = x; pos[i * 3 + 1] = y; pos[i * 3 + 2] = z;
+    const th = Math.random() * Math.PI * 2, ph = Math.acos(rand(-1, 1)), sp = rand(12, 30);
+    vel.push([sp * Math.sin(ph) * Math.cos(th), sp * Math.cos(ph), sp * Math.sin(ph) * Math.sin(th)]);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.PointsMaterial({ color: pick(fwColors), size: 2.6, transparent: true,
+    opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending });
+  const pts = new THREE.Points(g, m);
+  scene.add(pts);
+  fireworkBursts.push({ pts, g, m, vel, life: 2.3, max: 2.3 });
+}
+function fireworkShow(n) {
+  for (let i = 0; i < n; i++) {
+    setTimeout(() => fireworkBurst(rand(-130, 130), rand(70, 110), rand(-130, 130)), i * 650);
+  }
+  unlock('firework');
+  showTicker('🎆 煙火施放中!小鎮的夜空被點亮了');
+}
+function updateFireworks(dt) {
+  for (let i = fireworkBursts.length - 1; i >= 0; i--) {
+    const b = fireworkBursts[i];
+    b.life -= dt;
+    if (b.life <= 0) {
+      scene.remove(b.pts); b.g.dispose(); b.m.dispose();
+      fireworkBursts.splice(i, 1);
+      continue;
+    }
+    const arr = b.g.attributes.position.array;
+    for (let k = 0; k < b.vel.length; k++) {
+      const v = b.vel[k];
+      v[1] -= 22 * dt;
+      arr[k * 3] += v[0] * dt; arr[k * 3 + 1] += v[1] * dt; arr[k * 3 + 2] += v[2] * dt;
+    }
+    b.g.attributes.position.needsUpdate = true;
+    b.m.opacity = clamp(b.life / b.max * 1.4, 0, 1);
+  }
+}
+
+// --- 工具:把 flyer 加進場景 ---
+function addFlyer(type, mesh, update, entity) {
+  mesh.userData.entity = entity;
+  if (entity) clickables.push(mesh);
+  scene.add(mesh);
+  const f = { type, mesh, update, entity };
+  flyers.push(f);
+  return f;
+}
+function removeFlyer(f) {
+  scene.remove(f.mesh);
+  const ci = clickables.indexOf(f.mesh);
+  if (ci >= 0) clickables.splice(ci, 1);
+  if (followTarget && followTarget.mesh === f.mesh) exitFollow('目標已飛離視野 👋');
+}
+function flyerCount(type) { return flyers.reduce((a, f) => a + (f.type === type ? 1 : 0), 0); }
+
+// --- ✈️ 飛機 ---
+function spawnPlane() {
+  const g = new THREE.Group();
+  const fus = new THREE.Mesh(FG.fuselage, FM.white);
+  const nose = new THREE.Mesh(FG.nose, FM.white); nose.position.z = 5.6;
+  const wing = new THREE.Mesh(FG.wing, FM.silver); wing.position.z = 0.6;
+  const tw = new THREE.Mesh(FG.tailWing, FM.silver); tw.position.z = -4;
+  const tf = new THREE.Mesh(FG.tailFin, FM.red); tf.position.set(0, 1.3, -4.2);
+  const nl = new THREE.Mesh(FG.navLight, FM.navRed); nl.position.set(-7, 0, 0.6);
+  const nr = new THREE.Mesh(FG.navLight, FM.navGreen); nr.position.set(7, 0, 0.6);
+  g.add(fus, nose, wing, tw, tf, nl, nr);
+  g.scale.setScalar(1.5);
+  // 隨機從一側飛到另一側
+  const ang = rand(0, Math.PI * 2);
+  const dirX = Math.cos(ang), dirZ = Math.sin(ang);
+  const R = 520, alt = rand(125, 170), speed = rand(42, 58);
+  g.position.set(-dirX * R + rand(-80, 80), alt, -dirZ * R + rand(-80, 80));
+  g.rotation.y = Math.atan2(dirX, dirZ);
+  let trailT = 0;
+  addFlyer('plane', g, (dt, ctx) => {
+    g.position.x += dirX * speed * dt;
+    g.position.z += dirZ * speed * dt;
+    trailT -= dt;
+    if (trailT <= 0) { trailT = 0.09; spawnPuff(g.position.x - dirX * 8, g.position.y - 0.5, g.position.z - dirZ * 8, 1.1, 1.6, 0xffffff); }
+    const blink = Math.sin(ctx.perfTime * 7) > 0.4 ? 1 : 0.1;
+    FM.navRed.emissiveIntensity = blink; FM.navGreen.emissiveIntensity = blink;
+    return Math.abs(g.position.x) < 640 && Math.abs(g.position.z) < 640;
+  }, { kind: 'flyer', key: 'plane', emoji: '✈️', name: '客機 MC-' + randi(100, 999) + ' 班機',
+       desc: '從鄰近城市起飛的定期航班,在高空留下一道凝結尾。', followDist: 60 });
+}
+
+// --- 🚁 直升機 ---
+function spawnHeli() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(FG.heliBody, FM.red); body.scale.set(1, 0.85, 1.6);
+  const boom = new THREE.Mesh(FG.boom, FM.red); boom.position.z = -3.6;
+  const rotor = new THREE.Mesh(FG.rotor, FM.dark); rotor.position.y = 1.8;
+  const tRot = new THREE.Mesh(FG.tailRotor, FM.dark); tRot.position.set(0.4, 0.4, -6.2);
+  const s1 = new THREE.Mesh(FG.skid, FM.dark); s1.position.set(-1.1, -1.5, 0);
+  const s2 = new THREE.Mesh(FG.skid, FM.dark); s2.position.set(1.1, -1.5, 0);
+  const spot = new THREE.Mesh(FG.spotCone, FM.spot); spot.position.y = -28.5; spot.visible = false;
+  g.add(body, boom, rotor, tRot, s1, s2, spot);
+  g.position.set(rand(-150, 150), rand(55, 80), rand(-150, 150));
+  let wp = new THREE.Vector3(rand(-160, 160), rand(50, 85), rand(-160, 160));
+  let hoverT = 0, life = rand(50, 80);
+  addFlyer('heli', g, (dt, ctx) => {
+    life -= dt;
+    rotor.rotation.y += dt * 28;
+    tRot.rotation.x += dt * 35;
+    spot.visible = ctx.night;
+    if (hoverT > 0) { hoverT -= dt; g.position.y += Math.sin(ctx.perfTime * 2) * dt * 1.2; }
+    else {
+      const dir = wp.clone().sub(g.position);
+      const d = dir.length();
+      if (d < 6) { if (Math.random() < 0.5) hoverT = rand(2, 5); wp.set(rand(-160, 160), rand(50, 85), rand(-160, 160)); }
+      else {
+        dir.normalize();
+        g.position.addScaledVector(dir, 18 * dt);
+        g.rotation.y = lerp(g.rotation.y, Math.atan2(dir.x, dir.z), clamp(dt * 2, 0, 1));
+        g.rotation.x = lerp(g.rotation.x, -0.12, dt * 2);
+      }
+    }
+    if (life < 0) { // 飛離
+      g.position.y += dt * 8; g.position.x += dt * 25;
+      return g.position.x < 600;
+    }
+    return true;
+  }, { kind: 'flyer', key: 'heli', emoji: '🚁', name: pick(['新聞直升機 SNG-7', '空中警隊 巡邏機', '醫療後送直升機']),
+       desc: '在小鎮上空盤旋巡邏,夜間會打開探照燈。', followDist: 42 });
+}
+
+// --- 🛸 飛碟 ---
+function spawnUfo() {
+  const g = new THREE.Group();
+  const disc = new THREE.Mesh(FG.ufoDisc, FM.gray); disc.scale.set(1, 0.3, 1);
+  const dome = new THREE.Mesh(FG.ufoDome, FM.dome); dome.position.y = 0.8;
+  const ring = new THREE.Group();
+  for (let i = 0; i < 8; i++) {
+    const l = new THREE.Mesh(FG.ufoLamp, FM.ufoLight);
+    const a = i / 8 * Math.PI * 2;
+    l.position.set(Math.cos(a) * 3.3, 0.1, Math.sin(a) * 3.3);
+    ring.add(l);
+  }
+  const beam = new THREE.Mesh(FG.ufoBeam, FM.beam); beam.position.y = -23.5; beam.visible = false;
+  g.add(disc, dome, ring, beam);
+  g.position.set(rand(-150, 150), rand(60, 95), rand(-150, 150));
+  let state = 'cruise', stateT = rand(6, 12), t0 = rand(0, 10);
+  const cx = rand(-80, 80), cz = rand(-80, 80);
+  addFlyer('ufo', g, (dt, ctx) => {
+    stateT -= dt;
+    ring.rotation.y += dt * 4;
+    g.rotation.z = Math.sin(ctx.perfTime * 1.5 + t0) * 0.08;
+    if (state === 'cruise') {
+      const t = ctx.perfTime * 0.4 + t0;
+      g.position.x = lerp(g.position.x, cx + Math.sin(t) * 110, dt * 0.8);
+      g.position.z = lerp(g.position.z, cz + Math.sin(t * 1.7) * 90, dt * 0.8);
+      g.position.y = lerp(g.position.y, 70 + Math.sin(t * 2.3) * 14, dt);
+      if (stateT <= 0) {
+        state = 'beam'; stateT = rand(3.5, 5.5); beam.visible = true;
+        showTicker('🛸 飛碟在小鎮上空停了下來,放出神祕光束…!');
+      }
+    } else if (state === 'beam') {
+      g.position.y = lerp(g.position.y, 52, dt * 1.5);
+      beam.scale.x = beam.scale.z = 1 + Math.sin(ctx.perfTime * 6) * 0.12;
+      if (stateT <= 0) { state = 'flee'; beam.visible = false; showTicker('🛸 飛碟加速離開了!它到底帶走了什麼?'); }
+    } else { // flee
+      g.position.x += dt * 160; g.position.y += dt * 40;
+      return g.position.x < 700;
+    }
+    return true;
+  }, { kind: 'flyer', key: 'ufo', emoji: '🛸', name: '不明飛行物 👽',
+       desc: '雷達上沒有它的紀錄。目擊者表示它會發出嗡嗡聲與奇怪的光…', followDist: 48 });
+}
+
+// --- 🐳 飛艇(含廣告布條) ---
+function bannerTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 512; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff4d6'; ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#e8b13c'; ctx.lineWidth = 8; ctx.strokeRect(4, 4, 504, 120);
+  ctx.fillStyle = '#3a3f45';
+  ctx.font = 'bold 56px "Noto Sans TC", sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('✦ 歡迎來到 MiniCity ✦', 256, 66);
+  return new THREE.CanvasTexture(cv);
+}
+let bannerMat = null;
+function spawnBlimp() {
+  if (!bannerMat) bannerMat = new THREE.MeshLambertMaterial({ map: bannerTexture(), side: THREE.DoubleSide });
+  const g = new THREE.Group();
+  const env = new THREE.Mesh(FG.envelope, FM.silver); env.scale.set(1, 1, 2.5);
+  const gon = new THREE.Mesh(FG.gondola, FM.dark); gon.position.y = -5.2;
+  const f1 = new THREE.Mesh(FG.fin, FM.red); f1.position.set(0, 3, -11);
+  const f2 = new THREE.Mesh(FG.fin, FM.red); f2.rotation.z = Math.PI / 2; f2.position.set(0, 0, -11);
+  const banner = new THREE.Mesh(FG.banner, bannerMat); banner.position.set(0, -2, -26);
+  g.add(env, gon, f1, f2, banner);
+  let ang = rand(0, Math.PI * 2), life = rand(120, 200);
+  const R = rand(150, 190), alt = rand(88, 105), w = 0.022;
+  addFlyer('blimp', g, (dt, ctx) => {
+    life -= dt;
+    ang += w * dt;
+    g.position.set(Math.cos(ang) * R, alt + Math.sin(ctx.perfTime * 0.4) * 2.5, Math.sin(ang) * R);
+    g.rotation.y = Math.atan2(-Math.sin(ang), Math.cos(ang));
+    banner.rotation.y = Math.sin(ctx.perfTime * 1.2) * 0.15;
+    if (life < 0) { g.position.y += dt * 6; return g.position.y < 280; }
+    return true;
+  }, { kind: 'flyer', key: 'blimp', emoji: '🐳', name: 'MiniCity 廣告飛艇',
+       desc: '慢悠悠地繞著小鎮飛,拖著一面「歡迎來到 MiniCity」的布條。', followDist: 62 });
+}
+
+// --- 🎈 熱氣球 ---
+function balloonTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 256; cv.height = 128;
+  const ctx = cv.getContext('2d');
+  const cols = ['#e85d5d', '#f2c14e', '#5da9e8', '#6cc28a', '#b58ae0', '#f29c4e'];
+  const n = 8;
+  for (let i = 0; i < n; i++) {
+    ctx.fillStyle = cols[i % cols.length];
+    ctx.fillRect(i * 256 / n, 0, 256 / n + 1, 128);
+  }
+  return new THREE.CanvasTexture(cv);
+}
+const balloonMats = [];
+function spawnBalloon() {
+  let mat;
+  if (balloonMats.length < 3) { mat = new THREE.MeshLambertMaterial({ map: balloonTexture() }); balloonMats.push(mat); }
+  else mat = pick(balloonMats);
+  const g = new THREE.Group();
+  const env = new THREE.Mesh(FG.balloon, mat); env.scale.y = 1.15;
+  const basket = new THREE.Mesh(FG.basket, FM.dark); basket.position.y = -6.4;
+  for (const [x, z] of [[-1.2, -1.2], [1.2, -1.2], [-1.2, 1.2], [1.2, 1.2]]) {
+    const r = new THREE.Mesh(FG.rope, FM.dark);
+    r.position.set(x * 0.9, -3.8, z * 0.9);
+    g.add(r);
+  }
+  g.add(env, basket);
+  g.position.set(rand(-200, 200), rand(65, 100), rand(-200, 200));
+  const vx = rand(1.5, 3.5) * pick([1, -1]), vz = rand(1, 2.5) * pick([1, -1]);
+  const baseY = g.position.y;
+  addFlyer('balloon', g, (dt, ctx) => {
+    g.position.x += vx * dt;
+    g.position.z += vz * dt;
+    g.position.y = baseY + Math.sin(ctx.perfTime * 0.5) * 5;
+    g.rotation.y += dt * 0.1;
+    return Math.abs(g.position.x) < 480 && Math.abs(g.position.z) < 480;
+  }, { kind: 'flyer', key: 'balloon', emoji: '🎈', name: '彩虹熱氣球',
+       desc: '觀光客最愛!從籃子裡可以俯瞰整個 MiniCity。', followDist: 42 });
+}
+
+// --- 🚀 火箭(發射台常駐) ---
+const padPos = { x: 265, z: -265 };
+{
+  const pad = new THREE.Mesh(new THREE.CylinderGeometry(7, 8, 1.4, 14), FM.dark);
+  pad.position.set(padPos.x, 0.7, padPos.z);
+  const tower = new THREE.Mesh(new THREE.BoxGeometry(1.6, 18, 1.6), FM.gray);
+  tower.position.set(padPos.x + 5, 9, padPos.z);
+  scene.add(pad, tower);
+}
+let rocketActive = false;
+function spawnRocket(byUser) {
+  if (rocketActive) { if (byUser) showTicker('🚀 火箭還在整備中,請稍候…'); return; }
+  rocketActive = true;
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(FG.rocketBody, FM.white);
+  const noseM = new THREE.Mesh(FG.rocketNose, FM.red); noseM.position.y = 8.2;
+  for (let i = 0; i < 3; i++) {
+    const fin = new THREE.Mesh(FG.rocketFin, FM.red);
+    const a = i / 3 * Math.PI * 2;
+    fin.position.set(Math.cos(a) * 1.6, -5.4, Math.sin(a) * 1.6);
+    fin.rotation.y = -a;
+    g.add(fin);
+  }
+  const flame = new THREE.Mesh(FG.flameCone, FM.flame);
+  flame.position.y = -9.2; flame.rotation.x = Math.PI; flame.visible = false;
+  g.add(body, noseM, flame);
+  g.position.set(padPos.x, 8, padPos.z);
+  let phase = 'count', t = 4, vy = 0;
+  showTicker('🚀 發射台廣播:火箭發射倒數開始…!');
+  addFlyer('rocket', g, (dt, ctx) => {
+    if (phase === 'count') {
+      t -= dt;
+      if (t <= 0) { phase = 'launch'; flame.visible = true; showTicker('🚀 點火!升空!'); }
+      return true;
+    }
+    vy += 26 * dt;
+    g.position.y += vy * dt;
+    g.position.x -= vy * dt * 0.12;   // 微微側傾
+    g.rotation.z = clamp(g.rotation.z + dt * 0.02, 0, 0.18);
+    flame.scale.setScalar(1 + Math.sin(ctx.perfTime * 30) * 0.25);
+    for (let i = 0; i < 2; i++)
+      spawnPuff(g.position.x + rand(-1.5, 1.5), g.position.y - 10, g.position.z + rand(-1.5, 1.5), rand(2, 3.5), rand(1.5, 2.6), 0xd8d8d8);
+    if (g.position.y > 620) { rocketActive = false; return false; }
+    return true;
+  }, { kind: 'flyer', key: 'rocket', emoji: '🚀', name: '民間太空公司試射火箭',
+       desc: '從鎮外的發射台升空,進行次軌道測試。倒數結束就點火!', followDist: 75 });
+}
+
+// --- 🐦 鳥群(V 字隊形) ---
+function spawnBirds() {
+  const g = new THREE.Group();
+  const birds = [];
+  for (let i = 0; i < 7; i++) {
+    const b = new THREE.Group();
+    const body = new THREE.Mesh(FG.birdBody, FM.bird);
+    const wl = new THREE.Mesh(FG.wingL, FM.bird); wl.position.x = -0.85;
+    const wr = new THREE.Mesh(FG.wingL, FM.bird); wr.position.x = 0.85;
+    b.add(body, wl, wr);
+    // V 字隊形
+    const row = Math.ceil(i / 2), side = i === 0 ? 0 : (i % 2 ? -1 : 1);
+    b.position.set(side * row * 2.6, rand(-0.4, 0.4), -row * 3.2);
+    g.add(b);
+    birds.push({ b, wl, wr, ph: rand(0, 6.28) });
+  }
+  let ang = rand(0, Math.PI * 2), leaving = false;
+  let R = rand(110, 165);
+  const alt = rand(38, 60), w = rand(0.12, 0.2) * pick([1, -1]);
+  addFlyer('birds', g, (dt, ctx) => {
+    ang += w * dt;
+    if (ctx.night || ctx.hour > 17.5) leaving = true;
+    if (leaving) R += dt * 40;
+    g.position.set(Math.cos(ang) * R, alt + Math.sin(ctx.perfTime * 0.7) * 3, Math.sin(ang) * R);
+    g.rotation.y = Math.atan2(-Math.sin(ang) * Math.sign(w), Math.cos(ang) * Math.sign(w));
+    for (const bd of birds) {
+      const f = Math.sin(ctx.perfTime * 11 + bd.ph) * 0.65;
+      bd.wl.rotation.z = f; bd.wr.rotation.z = -f;
+    }
+    return R < 560;
+  }, { kind: 'flyer', key: 'birds', emoji: '🐦', name: '白頭翁鳥群',
+       desc: '排著漂亮的 V 字隊形繞鎮飛行,黃昏時會回巢休息。', followDist: 40 });
+}
+
+// --- 🤖 無人機 ---
+function spawnDrone() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(FG.droneBody, FM.dark);
+  const a1 = new THREE.Mesh(FG.droneArm, FM.gray);
+  const a2 = new THREE.Mesh(FG.droneArm, FM.gray); a2.rotation.y = Math.PI / 2;
+  const rotors = [];
+  for (const [x, z] of [[-1.1, -1.1], [1.1, -1.1], [-1.1, 1.1], [1.1, 1.1]]) {
+    const r = new THREE.Mesh(FG.droneRotor, FM.gray);
+    r.position.set(x, 0.25, z);
+    g.add(r); rotors.push(r);
+  }
+  const led = new THREE.Mesh(FG.navLight, FM.navRed); led.position.y = -0.3;
+  g.add(body, a1, a2, led);
+  g.scale.setScalar(1.4);
+  const wpOf = () => {
+    const b = pick(buildingInfos);
+    return new THREE.Vector3(b.x, b.h + rand(8, 20), b.z);
+  };
+  let wp = wpOf(), hoverT = 0, life = rand(35, 55);
+  g.position.copy(wpOf());
+  addFlyer('drone', g, (dt, ctx) => {
+    life -= dt;
+    for (const r of rotors) r.rotation.y += dt * 40;
+    if (hoverT > 0) { hoverT -= dt; g.position.y += Math.sin(ctx.perfTime * 8) * dt * 0.8; }
+    else {
+      const dir = wp.clone().sub(g.position);
+      if (dir.length() < 3) { hoverT = rand(1, 2.5); wp = wpOf(); }
+      else { dir.normalize(); g.position.addScaledVector(dir, 14 * dt); }
+    }
+    if (life < 0) { g.position.y += dt * 12; return g.position.y < 250; }
+    return true;
+  }, { kind: 'flyer', key: 'drone', emoji: '🤖', name: '外送無人機 D-' + randi(10, 99),
+       desc: '在大樓屋頂之間穿梭送貨,今天的訂單是兩杯珍奶。', followDist: 18 });
+}
+
+// --- 🌠 流星(夜間限定,自動解鎖) ---
+function spawnStar() {
+  const m = new THREE.Mesh(FG.starStreak,
+    new THREE.MeshBasicMaterial({ color: 0xfff8d0, transparent: true, opacity: 1, fog: false }));
+  const x0 = rand(-300, 300), z0 = rand(-300, 300);
+  m.position.set(x0, rand(220, 320), z0);
+  const dir = new THREE.Vector3(rand(-1, 1), -0.55, rand(-1, 1)).normalize();
+  m.lookAt(m.position.clone().add(dir));
+  let life = 1.0;
+  addFlyer('star', m, (dt) => {
+    life -= dt;
+    m.position.addScaledVector(dir, 160 * dt);
+    m.material.opacity = clamp(life, 0, 1);
+    if (life <= 0) { m.material.dispose(); return false; }
+    return true;
+  }, null);
+  unlock('star');
+  if (Math.random() < 0.4) showTicker('🌠 一道流星劃過夜空,快許願!');
+}
+
+// --- 生成排程 ---
+const spawnRules = [
+  { type: 'plane', fn: spawnPlane, t: rand(5, 12), max: 2, gap: [24, 45], cond: () => true },
+  { type: 'heli', fn: spawnHeli, t: rand(8, 20), max: 1, gap: [40, 75], cond: () => true },
+  { type: 'birds', fn: spawnBirds, t: rand(3, 8), max: 2, gap: [26, 48], cond: (h, n) => !n && h >= 6 && h <= 17 },
+  { type: 'balloon', fn: spawnBalloon, t: rand(6, 16), max: 2, gap: [38, 70], cond: (h, n) => !n && h >= 7 && h <= 16.5 },
+  { type: 'drone', fn: spawnDrone, t: rand(5, 12), max: 3, gap: [18, 34], cond: (h, n) => !n && h >= 8 && h <= 19 },
+  { type: 'blimp', fn: spawnBlimp, t: rand(15, 30), max: 1, gap: [70, 130], cond: () => true },
+  { type: 'ufo', fn: spawnUfo, t: rand(20, 35), max: 1, gap: [35, 70], cond: (h, n) => n || Math.random() < 0.25 },
+  { type: 'star', fn: spawnStar, t: rand(8, 16), max: 4, gap: [10, 26], cond: (h, n) => n },
+  { type: 'rocket', fn: () => spawnRocket(false), t: 50, max: 1, gap: [170, 260], cond: () => true },
+];
+const spawnMsg = {
+  plane: '✈️ 一架客機正飛越小鎮上空', heli: '🚁 直升機升空巡邏中',
+  birds: '🐦 鳥群排成 V 字隊形飛過', balloon: '🎈 熱氣球緩緩升空了',
+  blimp: '🐳 廣告飛艇出現在天邊', ufo: '🛸 雷達偵測到不明飛行物!!',
+  drone: '🤖 外送無人機出發送貨', rocket: ''
+};
+function updateSpawner(dt, hour, night) {
+  for (const r of spawnRules) {
+    r.t -= dt;
+    if (r.t > 0) continue;
+    r.t = rand(r.gap[0], r.gap[1]);
+    if (flyerCount(r.type) >= r.max) continue;
+    if (!r.cond(hour, night)) continue;
+    r.fn();
+    if (spawnMsg[r.type]) showTicker(spawnMsg[r.type]);
+  }
+}
+function updateFlyers(dt, ctx) {
+  for (let i = flyers.length - 1; i >= 0; i--) {
+    const f = flyers[i];
+    if (!f.update(dt, ctx)) { removeFlyer(f); flyers.splice(i, 1); }
+  }
+}
+
+// =========================================================
+//  ✦✦✦ 互動系統:點擊追蹤 / 圖鑑 / 種樹 ✦✦✦
+// =========================================================
+const collection = {
+  plane: { label: '✈️ 飛機', got: false }, heli: { label: '🚁 直升機', got: false },
+  ufo: { label: '🛸 飛碟', got: false }, blimp: { label: '🐳 飛艇', got: false },
+  balloon: { label: '🎈 熱氣球', got: false }, rocket: { label: '🚀 火箭', got: false },
+  birds: { label: '🐦 鳥群', got: false }, drone: { label: '🤖 無人機', got: false },
+  star: { label: '🌠 流星', got: false }, firework: { label: '🎆 煙火', got: false },
+};
+const elCollectList = document.getElementById('collectList');
+const elCollectCount = document.getElementById('collectCount');
+const elBookBadge = document.getElementById('bookBadge');
+function renderCollection() {
+  let got = 0, total = 0;
+  elCollectList.innerHTML = '';
+  for (const k in collection) {
+    total++;
+    const c = collection[k];
+    if (c.got) got++;
+    const li = document.createElement('li');
+    li.className = c.got ? 'got' : 'miss';
+    li.innerHTML = `<span>${c.got ? c.label : c.label.replace(/^(\S+)\s/, '❓ ')}</span><span>${c.got ? '✅' : ''}</span>`;
+    elCollectList.appendChild(li);
+  }
+  elCollectCount.textContent = got + '/' + total;
+  elBookBadge.textContent = got + '/' + total;
+  return got === total;
+}
+let collectionDone = false;
+function unlock(key) {
+  if (!collection[key] || collection[key].got) return;
+  collection[key].got = true;
+  showTicker('📖 圖鑑解鎖:' + collection[key].label + '!');
+  if (renderCollection() && !collectionDone) {
+    collectionDone = true;
+    setTimeout(() => {
+      showTicker('🏆 圖鑑完成!你是 MiniCity 首席天空觀察員!');
+      fireworkShow(6);
+    }, 1600);
+  }
+}
+renderCollection();
+
+// --- 點擊 / 追蹤 ---
+const raycaster = new THREE.Raycaster();
+const mouseV = new THREE.Vector2();
+let followTarget = null;   // {mesh, entity, dist}
+const elInfoCard = document.getElementById('infoCard');
+const elInfoName = document.getElementById('infoName');
+const elInfoDesc = document.getElementById('infoDesc');
+const elFollowTag = document.getElementById('followTag');
+
+function selectEntity(mesh, entity) {
+  followTarget = { mesh, entity, dist: entity.followDist || 35 };
+  elInfoCard.style.display = 'block';
+  elInfoName.textContent = entity.emoji + ' ' + entity.name;
+  elInfoDesc.textContent = entity.desc;
+  elFollowTag.textContent = entity.kind === 'building' ? '📍 環繞觀察中' : '📍 追蹤中';
+  if (entity.key) unlock(entity.key);
+}
+function exitFollow(msg) {
+  followTarget = null;
+  elInfoCard.style.display = 'none';
+  if (msg) showTicker(msg);
+}
+document.getElementById('btnUnfollow').addEventListener('click', () => exitFollow());
+window.addEventListener('keydown', e => { if (e.key === 'Escape') { exitFollow(); setPlantMode(false); } });
+
+function handleClick(clientX, clientY) {
+  mouseV.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(mouseV, camera);
+  if (plantMode) {
+    const hit = raycaster.intersectObject(ground)[0];
+    if (hit) {
+      const { x, z } = hit.point;
+      const nearRoad = roadLines.some(L => Math.abs(x - L) < ROAD_W / 2 + 4 || Math.abs(z - L) < ROAD_W / 2 + 4);
+      if (nearRoad) showTicker('🚫 不能種在馬路或人行道上啦!');
+      else if (userTreeCount >= 60) showTicker('🌳 樹太多了,小鎮快變森林了(上限 60 棵)');
+      else { plantTree(x, z); showTicker('🌳 種下一棵小樹,它會慢慢長大'); }
+    }
+    return;
+  }
+  const hits = raycaster.intersectObjects(clickables, true);
+  if (hits.length) {
+    let o = hits[0].object;
+    while (o && !(o.userData && o.userData.entity)) o = o.parent;
+    if (o) { selectEntity(o, o.userData.entity); return; }
+  }
+  exitFollow();
+}
+
+// --- 種樹模式 ---
+let plantMode = false;
+const btnPlant = document.getElementById('btnPlant');
+function setPlantMode(on) {
+  plantMode = on;
+  btnPlant.classList.toggle('active', on);
+  document.body.classList.toggle('plant', on);
+  btnPlant.textContent = on ? '🌳 點地面種樹…' : '🌳 種樹';
+}
+btnPlant.addEventListener('click', () => setPlantMode(!plantMode));
+
+// ---------- 日夜循環 ----------
+const skyDay = new THREE.Color(0x8fc8ec);
+const skyDusk = new THREE.Color(0xf2935c);
+const skyNight = new THREE.Color(0x0a0f26);
+const fogDay = new THREE.Color(0xa9d4ec);
+const fogNight = new THREE.Color(0x0c1230);
+const tmpColor = new THREE.Color();
+scene.background = new THREE.Color();
+function updateDayNight(hour) {
+  const ang = ((hour - 6) / 24) * Math.PI * 2;
+  const sx = Math.cos(ang), sy = Math.sin(ang);
+  const R = 500;
+  sun.position.set(sx * R, sy * R, 160);
+  sunBall.position.set(sx * 900, sy * 900, 280);
+  moonBall.position.set(-sx * 900, -sy * 900, -280);
+  moonLight.position.set(-sx * R, Math.max(-sy, 0.15) * R, -160);
+  const dayF = clamp(sy * 2.2, 0, 1);
+  const duskF = clamp(1 - Math.abs(sy) * 4, 0, 1) * (sy > -0.18 ? 1 : 0);
+  const nightF = 1 - dayF;
+  sun.intensity = 1.05 * dayF;
+  sun.castShadow = dayF > 0.05;
+  moonLight.intensity = 0.18 * nightF;
+  hemi.intensity = 0.18 + 0.55 * dayF;
+  tmpColor.copy(skyNight).lerp(skyDay, dayF).lerp(skyDusk, duskF * 0.8);
+  scene.background.copy(tmpColor);
+  scene.fog.color.copy(fogNight).lerp(fogDay, dayF).lerp(skyDusk, duskF * 0.5);
+  starMat.opacity = clamp(nightF - duskF, 0, 1) * 0.95;
+  sunBall.material.color.setHex(duskF > 0.3 ? 0xffb066 : 0xffe08a);
+  sunBall.visible = sy > -0.12;
+  moonBall.visible = sy < 0.12;
+  cloudMat.opacity = lerp(0.25, 0.92, dayF);
+  cloudMat.color.setHex(dayF > 0.4 ? 0xffffff : 0x44507a);
+  const glow = clamp(nightF * 1.4 - 0.15, 0, 1);
+  for (const m of nightMaterials) m.emissiveIntensity = glow;
+  headMat.emissiveIntensity = 0.15 + glow * 1.1;
+  tailMat.emissiveIntensity = 0.25 + glow * 0.9;
+  return { dayF, nightF, isNight: hour >= 20.5 || hour < 5.5 };
+}
+
+// ---------- 攝影機 ----------
+let camAngle = 0.8, camHeight = 0.42, camRadius = 235;
+let autoCam = true, lastUserInput = -99, dragging = false, lastX = 0, lastY = 0;
+let downX = 0, downY = 0, moved = 0;
+canvas.addEventListener('pointerdown', e => {
+  dragging = true; lastX = downX = e.clientX; lastY = downY = e.clientY; moved = 0;
+});
+window.addEventListener('pointerup', e => {
+  if (dragging && moved < 6) handleClick(e.clientX, e.clientY);
+  dragging = false;
+});
+window.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  moved += Math.abs(e.clientX - lastX) + Math.abs(e.clientY - lastY);
+  camAngle -= (e.clientX - lastX) * 0.005;
+  camHeight = clamp(camHeight + (e.clientY - lastY) * 0.003, 0.08, 1.2);
+  lastX = e.clientX; lastY = e.clientY;
+  lastUserInput = perfTime;
+});
+canvas.addEventListener('wheel', e => {
+  if (followTarget) followTarget.dist = clamp(followTarget.dist + e.deltaY * 0.08, 8, 200);
+  else camRadius = clamp(camRadius + e.deltaY * 0.25, 70, 480);
+  lastUserInput = perfTime;
+  e.preventDefault();
+}, { passive: false });
+
+const camTmp = new THREE.Vector3();
+function updateCamera(dt) {
+  if (followTarget) {
+    if (!followTarget.mesh.parent) { exitFollow(); return; }
+    const p = followTarget.mesh.position;
+    camAngle += dt * 0.08;
+    const d = followTarget.dist;
+    camTmp.set(p.x + Math.cos(camAngle) * d, p.y + d * 0.45 + 5, p.z + Math.sin(camAngle) * d);
+    camera.position.lerp(camTmp, 1 - Math.pow(0.002, dt));
+    camera.lookAt(p.x, p.y + 2, p.z);
+    return;
+  }
+  const idle = perfTime - lastUserInput > 5;
+  if (autoCam && idle && !dragging) {
+    camAngle += dt * 0.05;
+    camRadius = lerp(camRadius, 225 + Math.sin(perfTime * 0.08) * 55, dt * 0.3);
+    camHeight = lerp(camHeight, 0.42 + Math.sin(perfTime * 0.05) * 0.16, dt * 0.3);
+  }
+  const y = camRadius * camHeight + 18;
+  camera.position.set(Math.cos(camAngle) * camRadius, y, Math.sin(camAngle) * camRadius);
+  camera.lookAt(0, 12, 0);
+}
+
+// ---------- UI ----------
+let paused = false, speedMul = 1;
+const elClock = document.getElementById('clock');
+const elDay = document.getElementById('dayNum');
+const elPhase = document.getElementById('phaseIcon');
+const elPop = document.getElementById('popV');
+const elCar = document.getElementById('carV');
+const elAir = document.getElementById('airV');
+elCar.textContent = N_CARS;
+
+document.getElementById('btnPause').addEventListener('click', e => {
+  paused = !paused;
+  e.target.textContent = paused ? '▶ 繼續' : '⏸ 暫停';
+  e.target.classList.toggle('active', paused);
+});
+document.querySelectorAll('[data-speed]').forEach(b => {
+  b.addEventListener('click', () => {
+    speedMul = +b.dataset.speed;
+    document.querySelectorAll('[data-speed]').forEach(x => x.classList.toggle('active', x === b));
+  });
+});
+document.getElementById('btnCam').addEventListener('click', e => {
+  autoCam = !autoCam;
+  e.target.textContent = autoCam ? '🎥 巡航:開' : '🎥 巡航:關';
+  e.target.classList.toggle('active', !autoCam);
+});
+document.getElementById('btnFire').addEventListener('click', () => fireworkShow(3));
+document.getElementById('btnRocket').addEventListener('click', () => spawnRocket(true));
+document.getElementById('btnUfo').addEventListener('click', () => {
+  if (flyerCount('ufo') > 0) showTicker('🛸 飛碟已經在天上了,抬頭找找看!');
+  else { spawnUfo(); showTicker('🛸 你召喚了不明飛行物…它真的來了!?'); }
+});
+const collectPanel = document.getElementById('collectPanel');
+document.getElementById('btnBook').addEventListener('click', e => {
+  const show = collectPanel.style.display !== 'block';
+  collectPanel.style.display = show ? 'block' : 'none';
+  e.currentTarget.classList.toggle('active', show);
+});
+
+// 跑馬燈
+const ticker = document.getElementById('ticker');
+function showTicker(msg) {
+  ticker.textContent = msg;
+  ticker.style.opacity = 1;
+  clearTimeout(ticker._t);
+  ticker._t = setTimeout(() => ticker.style.opacity = 0, 5200);
+}
+const dayEvents = [
+  '☕ 早晨咖啡店開門,街角飄出香味', '🚌 公車準時進站,通勤族陸續上車',
+  '🏫 孩子們走路上學,人行道熱鬧起來', '🛒 市場開始營業,攤販吆喝聲此起彼落',
+  '🌳 公園裡有人在慢跑、有人在遛狗', '📦 宅配車穿梭巷弄,忙著送貨',
+  '🍱 午餐時間,餐廳前排起了隊'
+];
+const nightEvents = [
+  '🌙 路燈亮起,小鎮進入夜晚', '🏮 夜市燈火通明,香氣四溢',
+  '🚕 夜班計程車在路口等候乘客', '🪟 住宅區的窗燈一盞盞亮起',
+  '🦉 夜貓子還在便利商店外聊天', '🚓 巡邏車緩緩駛過安靜的街道'
+];
+let nextEventAt = 6;
+function maybeShowEvent(tGame, isNight) {
+  if (tGame < nextEventAt) return;
+  nextEventAt = tGame + rand(10, 18);
+  if (ticker.style.opacity === '1') return;  // 不蓋掉特殊事件
+  showTicker(pick(isNight ? nightEvents : dayEvents));
+}
+
+// ---------- 主迴圈 ----------
+let hour = 7.0, day = 1, lastFireworkDay = 0;
+let simTime = 0, tGame = 0, perfTime = 0;
+let lastFrame = performance.now();
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dtReal = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+  perfTime += dtReal;
+  const dt = paused ? 0 : dtReal * speedMul;
+  simTime += dt; tGame += dt;
+
+  const prevHour = hour;
+  if (!paused) {
+    hour += dt * 24 / DAY_SECONDS;
+    if (hour >= 24) { hour -= 24; day++; elDay.textContent = day; }
+  }
+  const { isNight } = updateDayNight(hour);
+  isNightNow = isNight;
+
+  // 每晚 21:00 自動煙火秀(一天一次)
+  if (prevHour < 21 && hour >= 21 && lastFireworkDay !== day) {
+    lastFireworkDay = day;
+    fireworkShow(4);
+  }
+
+  const green = greenAxis(simTime);
+  for (const s of signalHeads) s.mesh.material = (s.axis === green) ? sigGreenMat : sigRedMat;
+
+  updateCars(dt, simTime);
+  updatePeople(dt, isNight, tGame);
+
+  const ctx = { perfTime, simTime, hour, night: isNight };
+  updateSpawner(dt, hour, isNight);
+  updateFlyers(dt, ctx);
+  updatePuffs(dt);
+  updateFireworks(dt);
+
+  // 玩家種的樹長大
+  for (const t of userTrees) {
+    const target = t.userData.grow;
+    if (t.scale.x < target) t.scale.setScalar(Math.min(target, t.scale.x + dt * 0.25));
+  }
+
+  for (const c of clouds) {
+    c.g.position.x += c.vx * dt;
+    if (c.g.position.x > 340) c.g.position.x = -340;
+  }
+
+  updateCamera(dtReal);
+  maybeShowEvent(tGame, isNight);
+
+  const hh = String(Math.floor(hour)).padStart(2, '0');
+  const mm = String(Math.floor((hour % 1) * 60)).padStart(2, '0');
+  elClock.textContent = hh + ':' + mm;
+  elPhase.textContent = isNight ? '🌙' : (hour < 8 || hour > 17 ? '🌇' : '☀️');
+  elPop.textContent = people.reduce((a, p) => a + (p.mesh.visible ? 1 : 0), 0) + ' / ' + N_PEOPLE;
+  elAir.textContent = flyers.filter(f => f.type !== 'star').length;
+
+  renderer.render(scene, camera);
+}
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+updateDayNight(hour);
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>
